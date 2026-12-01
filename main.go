@@ -36,6 +36,7 @@ type Gateway struct {
 	adminToken        string
 	proxyPort         int
 	deployWarnings    []string
+	deployWarningKeys []string
 	transportOnce     sync.Once
 	secureTransport   *http.Transport
 	insecureTransport *http.Transport
@@ -83,12 +84,15 @@ func main() {
 	// logged once at startup: they are configuration risks, not code bugs.
 	if tlsCert == "" {
 		g.deployWarnings = append(g.deployWarnings, "网关当前为纯 HTTP 明文模式：管理员密钥和所有代理流量都可能被同一网络内的设备窃听，建议启用 --tls-cert/--tls-key。")
+		g.deployWarningKeys = append(g.deployWarningKeys, "deploy.plainHTTP")
 	}
 	if len(token) < 12 {
 		g.deployWarnings = append(g.deployWarnings, "管理员密钥长度不足 12 个字符，容易被暴力猜测，建议改用 GATEWAY_ADMIN_TOKEN 设置至少 24 个字符的强随机密钥。")
+		g.deployWarningKeys = append(g.deployWarningKeys, "deploy.weakKey")
 	}
 	if adminListen == "" || adminListen == listen {
 		g.deployWarnings = append(g.deployWarnings, "管理台与被代理网站同源：请勿在已登录管理台的同一标签页内打开被代理的网站，或使用 --admin-addr 把管理台放到独立地址上。")
+		g.deployWarningKeys = append(g.deployWarningKeys, "deploy.sameOrigin")
 	}
 	serve := func(s *http.Server) error {
 		if tlsCert != "" {
@@ -127,6 +131,12 @@ func responseJSON(w http.ResponseWriter, code int, v any) {
 }
 func errorJSON(w http.ResponseWriter, code int, msg string) {
 	responseJSON(w, code, map[string]string{"error": msg})
+}
+
+// errorJSONCode 在原有 error 文本外附带稳定的机器码，供管理台按当前语言
+// 显示提示。旧客户端只读 error，行为不变。
+func errorJSONCode(w http.ResponseWriter, code int, key, msg string) {
+	responseJSON(w, code, map[string]string{"error": msg, "code": key})
 }
 func readJSON(r *http.Request, dst any) error {
 	r.Body = http.MaxBytesReader(nil, r.Body, 64*1024)
@@ -421,6 +431,9 @@ func (g *Gateway) frontPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page := string(b)
+	// 一次替换 <body>：先插入告警和英文词典，再开启代理端口属性。分两次替换
+	// 时第一次就把 "<body>" 用掉了，第二次会静默失效。
+	var insert strings.Builder
 	if len(g.deployWarnings) > 0 {
 		// Server-side banner (CSP forbids inline scripts); inserted right
 		// after <body>. data-warnings carries a fingerprint of the warning
@@ -429,17 +442,32 @@ func (g *Gateway) frontPage(w http.ResponseWriter, r *http.Request) {
 		// enabled the plain-HTTP warning disappears and the set changes).
 		sum := sha256.Sum256([]byte(strings.Join(g.deployWarnings, "\x00")))
 		sig := hex.EncodeToString(sum[:4])
-		var sb strings.Builder
-		sb.WriteString(`<div class="deploy-warning" role="alert" data-warnings="` + sig + `">`)
-		sb.WriteString(`<button type="button" class="warning-close" aria-label="关闭提示">✕</button>`)
-		for _, msg := range g.deployWarnings {
-			sb.WriteString("<p>⚠ " + html.EscapeString(msg) + "</p>")
+		insert.WriteString(`<div class="deploy-warning" role="alert" data-warnings="` + sig + `">`)
+		insert.WriteString(`<button type="button" class="warning-close" aria-label="关闭提示" data-i18n-aria="deploy.close">✕</button>`)
+		for i, msg := range g.deployWarnings {
+			key := ""
+			if i < len(g.deployWarningKeys) {
+				key = g.deployWarningKeys[i]
+			}
+			if key == "" {
+				insert.WriteString("<p>⚠ " + html.EscapeString(msg) + "</p>")
+			} else {
+				insert.WriteString(`<p>⚠ <span data-i18n="` + key + `">` + html.EscapeString(msg) + `</span></p>`)
+			}
 		}
-		sb.WriteString("</div>")
-		page = strings.Replace(page, "<body>", "<body>\n"+sb.String(), 1)
+		insert.WriteString("</div>")
 	}
+	// 词典随页面一起下发：CSP 禁止内联脚本，也不新增静态路由。
+	// 转义后放进惰性 <template>，由 app.js 读取；读取失败时页面保留中文。
+	if dict, err := webFiles.ReadFile("web/i18n.json"); err == nil {
+		insert.WriteString(`<template id="gw-i18n">` + html.EscapeString(string(dict)) + `</template>`)
+	}
+	bodyOpen := "<body>"
 	if g.proxyPort != 0 {
-		page = strings.Replace(page, "<body>", `<body data-proxy-port="`+strconv.Itoa(g.proxyPort)+`">`, 1)
+		bodyOpen = `<body data-proxy-port="` + strconv.Itoa(g.proxyPort) + `">`
+	}
+	if bodyOpen != "<body>" || insert.Len() > 0 {
+		page = strings.Replace(page, "<body>", bodyOpen+insert.String(), 1)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -449,16 +477,16 @@ func (g *Gateway) frontPage(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) requireAdminToken(w http.ResponseWriter, r *http.Request, login bool, failureMessage string) bool {
 	values := r.Header.Values("X-Gateway-Token")
 	if !login && len(values) == 0 {
-		errorJSON(w, http.StatusUnauthorized, failureMessage)
+		errorJSONCode(w, http.StatusUnauthorized, "login_required", failureMessage)
 		return false
 	}
 	switch g.checkAdminToken(w, r, values) {
 	case http.StatusOK:
 		return true
 	case http.StatusTooManyRequests:
-		errorJSON(w, http.StatusTooManyRequests, "认证尝试次数过多，请稍后再试")
+		errorJSONCode(w, http.StatusTooManyRequests, "rate_limited", "认证尝试次数过多，请稍后再试")
 	default:
-		errorJSON(w, http.StatusUnauthorized, failureMessage)
+		errorJSONCode(w, http.StatusUnauthorized, "invalid_token", failureMessage)
 	}
 	return false
 }
@@ -530,7 +558,7 @@ func (g *Gateway) api(w http.ResponseWriter, r *http.Request) {
 			responseJSON(w, 201, app)
 			return
 		}
-		errorJSON(w, 405, "不支持此操作")
+		errorJSONCode(w, 405, "unsupported_action", "不支持此操作")
 		return
 	}
 	suffix := strings.TrimPrefix(r.URL.Path, "/api/apps/")
@@ -538,7 +566,7 @@ func (g *Gateway) api(w http.ResponseWriter, r *http.Request) {
 	id := pieces[0]
 	app, ok := g.db.get(id)
 	if !ok {
-		errorJSON(w, 404, "应用不存在")
+		errorJSONCode(w, 404, "app_not_found", "应用不存在")
 		return
 	}
 	if len(pieces) == 1 {
@@ -661,7 +689,7 @@ func (g *Gateway) api(w http.ResponseWriter, r *http.Request) {
 		responseJSON(w, 200, map[string]bool{"ok": true})
 		return
 	}
-	errorJSON(w, 405, "不支持此操作")
+	errorJSONCode(w, 405, "unsupported_action", "不支持此操作")
 }
 
 var (
@@ -670,14 +698,16 @@ var (
 )
 
 func writeUpdateError(w http.ResponseWriter, err error) {
-	status := http.StatusInternalServerError
+	status, key := http.StatusInternalServerError, "internal"
 	switch err {
-	case errAppNotFound, errMappingNotFound:
-		status = http.StatusNotFound
+	case errAppNotFound:
+		status, key = http.StatusNotFound, "app_not_found"
+	case errMappingNotFound:
+		status, key = http.StatusNotFound, "mapping_not_found"
 	case errMappingConflict:
-		status = http.StatusConflict
+		status, key = http.StatusConflict, "mapping_conflict"
 	}
-	errorJSON(w, status, err.Error())
+	errorJSONCode(w, status, key, err.Error())
 }
 
 func (g *Gateway) debug(msg string, args ...any) { log.Printf("[gateway] "+msg, args...) }
