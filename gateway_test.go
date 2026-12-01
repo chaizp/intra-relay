@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
@@ -1205,6 +1206,25 @@ func TestFrontPageDeployBanner(t *testing.T) {
 // application), and reaches an application that only the inner gateway can
 // see. A request that loops back to a gateway it already visited, and an
 // over-deep hop chain, are still refused.
+func TestNestedRescueReferrerRoute(t *testing.T) {
+	for _, tc := range []struct {
+		path, route string
+		redirect    bool
+	}{
+		{"/p/zone/p/gov/p/app/list", "/p/zone/p/gov/p/app", true},
+		{"/p/zone/p/gov/_o/source/list", "/p/zone/p/gov", true},
+		{"/p/zone/ui/p/gov/list", "/p/zone", false},
+		{"/p/zone/p%2Fgov/list", "/p/zone", false},
+		{strings.Repeat("/p/app", maxGatewayHops+1) + "/list", "", false},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "http://gateway/admin", nil)
+		r.Header.Set("Referer", "http://gateway"+tc.path)
+		if route, redirect := rescueReferrerRoute(r); route != tc.route || redirect != tc.redirect {
+			t.Errorf("Referer %s：得到 %q/%t，期望 %q/%t", tc.path, route, redirect, tc.route, tc.redirect)
+		}
+	}
+}
+
 func TestGatewayCascade(t *testing.T) {
 	appSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -1346,29 +1366,43 @@ func TestGatewayCascade(t *testing.T) {
 		t.Fatalf("chained bridge base must include the outer mount path: %s", head(bridgeJS))
 	}
 
-	// History 刷新先还原整个命名空间，以便浏览器在下一跳发送内外层会话。
-	refresh, err := http.NewRequest(http.MethodGet, outerSrv.URL+"/deep?__gw_route=%2Fp%2Fzone%2Fp%2Fgov", nil)
+	// 根路径不带内层会话；必须跳转到完整命名空间，浏览器才会发送该 Cookie。
+	cookieJar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range cookies {
-		if c.Path == "/" {
-			refresh.AddCookie(c)
-		}
-	}
-	inspect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	refreshRes, err := inspect.Do(refresh)
-	if err != nil {
-		t.Fatal(err)
-	}
-	readBody(t, refreshRes)
-	if next := refreshRes.Header.Get("Location"); refreshRes.StatusCode != 307 || next != "/p/zone/p/gov/deep" {
-		t.Fatalf("nested History refresh: %d %q", refreshRes.StatusCode, next)
-	} else {
-		res := send(http.MethodGet, next, innerCookies, nil)
-		if body := readBody(t, res); res.StatusCode != 200 || !strings.Contains(body, "path=/deep") {
-			t.Fatalf("nested History follow-up: %d %q", res.StatusCode, body)
-		}
+	gatewayURL, _ := url.Parse(outerSrv.URL)
+	cookieJar.SetCookies(gatewayURL, cookies)
+	cookieJar.SetCookies(gatewayURL, innerCookies)
+	inspect := &http.Client{Jar: cookieJar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, tc := range []struct{ name, request, referer, location, upstreamPath string }{
+		{"History 标识", "/deep?__gw_route=%2Fp%2Fzone%2Fp%2Fgov", "", "/p/zone/p/gov/deep", "/deep"},
+		{"级联 Referer", "/admin?b=a%20b&a=%7E", "/p/zone/p/gov/list", "/p/zone/p/gov/admin?b=a%20b&a=%7E", "/admin"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := http.NewRequest(http.MethodGet, outerSrv.URL+tc.request, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.referer != "" {
+				r.Header.Set("Referer", outerSrv.URL+tc.referer)
+			}
+			res, err := inspect.Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			readBody(t, res)
+			if next := res.Header.Get("Location"); res.StatusCode != 307 || next != tc.location {
+				t.Fatalf("级联救援跳转：%d %q，期望 307 %q", res.StatusCode, next, tc.location)
+			}
+			res, err = inspect.Get(outerSrv.URL + tc.location)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if body := readBody(t, res); res.StatusCode != 200 || !strings.Contains(body, "path="+tc.upstreamPath) {
+				t.Fatalf("级联救援跳转后：%d %q", res.StatusCode, head(body))
+			}
+		})
 	}
 
 	// 4c. Redirects, cookie paths and webpack public paths cross the chain

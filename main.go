@@ -299,6 +299,13 @@ func mountPrefix(r *http.Request) string {
 
 const historyRouteKey = "__gw_route"
 
+var nestedHistoryReferrerPath = regexp.MustCompile(`^(/p/[A-Za-z0-9_-]+){2,}(/|$)`)
+
+func validHistoryRoute(route string) bool {
+	return len(route) <= 512 && strings.Count(route, "/p/") <= maxGatewayHops &&
+		!strings.Contains(route, "/_o/") && mountPath.MatchString(route)
+}
+
 // 只剥离网关的保留参数，不改业务查询串的顺序或编码。
 func splitHistoryQuery(raw string) (route, query string, present bool) {
 	if raw == "" {
@@ -318,7 +325,7 @@ func splitHistoryQuery(raw string) (route, query string, present bool) {
 		present = true
 		var err error
 		route, err = url.QueryUnescape(value)
-		if err != nil || len(route) > 512 || strings.Count(route, "/p/") > maxGatewayHops || strings.Contains(route, "/_o/") || !mountPath.MatchString(route) {
+		if err != nil || !validHistoryRoute(route) {
 			return "", raw, true
 		}
 	}
@@ -397,6 +404,13 @@ func rescueReferrerRoute(r *http.Request) (route string, explicit bool) {
 	ref, err := url.Parse(r.Referer())
 	if err != nil || ref.Host == "" || ref.Host != r.Host || (ref.Scheme != "http" && ref.Scheme != "https") {
 		return "", false
+	}
+	if nested := strings.TrimSuffix(nestedHistoryReferrerPath.FindString(ref.EscapedPath()), "/"); nested != "" {
+		if !validHistoryRoute(nested) {
+			return "", false
+		}
+		// 重新导航到完整代理路径，才能带上内层会话和业务 Cookie。
+		return nested, true
 	}
 	if rest, ok := strings.CutPrefix(ref.Path, "/p/"); ok {
 		id, _, _ := strings.Cut(rest, "/")
