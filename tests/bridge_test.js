@@ -111,7 +111,10 @@ async function runHistoryMode() {
     HTMLEmbedElement:class{},HTMLObjectElement:class{},HTMLInputElement:class{}};
  const nav={sendBeacon(){}};
  const history={pushState(s,t,u){navigations.push(['push',u])},replaceState(s,t,u){navigations.push(['replace',u])}};
+ const storage=new Map();
+ win.top=win;
  const sandbox={window:win,document:doc,location:loc,navigator:nav,history,URL,URLSearchParams,Request,
+    sessionStorage:{setItem(key,value){storage.set(key,value)}},
     XMLHttpRequest:class{open(){}addEventListener(){}},Element:class{},TextEncoder,btoa:global.btoa,
     MutationObserver:class {observe(){}},
     GATEWAY_CONFIG:{appID:'abc',root:'/p/abc/',base:'/p/abc/',mainOrigin:'http://10.0.0.1:3000',aliases:[],auto:true,hist:true,cookieTag:'gabc_'} };
@@ -119,6 +122,7 @@ async function runHistoryMode() {
  const route='__gw_route=%2Fp%2Fabc';
  assert.deepStrictEqual(navigations[0],['replace','/?'+route],'boot URL keeps the application identity and app-relative path');
  assert(inserted && inserted.tag==='base','<base href> anchored to the app namespace');
+ assert.strictEqual(storage.get('__gw_route'),'/p/abc','top-level History page remembers its app for direct navigation');
  history.pushState({},'','/repository/all');
  history.pushState({},'','/p/abc/repository/all');
  history.pushState({},'','/p/abc');
@@ -144,7 +148,21 @@ async function runHistoryMode() {
  assert.deepStrictEqual(navigations.at(-1),['replace','/deep?'+nestedRoute],'outer bridge does not rewrite the inner History route');
  history.pushState({},'','/next');
  assert.deepStrictEqual(navigations.at(-1),['push','/next?'+nestedRoute],'nested History navigations keep the full namespace');
- console.log('PASS: History 路由启动、导航及级联应用标识');
+ assert.strictEqual(storage.get('__gw_route'),'/p/outer/p/abc','nested History page remembers the full namespace');
+
+ sandbox.GATEWAY_CONFIG={...sandbox.GATEWAY_CONFIG,root:'/p/frame/',base:'/p/frame/'};
+ loc.pathname='/p/frame/list';
+ loc.href=loc.origin+loc.pathname;
+ win.top={};
+ vm.runInNewContext(`(function(){${script}\n})();`,sandbox);
+ assert.strictEqual(storage.get('__gw_route'),'/p/outer/p/abc','iframe must not overwrite the top-level app');
+
+ win.top=win;
+ inserted=null;
+ sandbox.sessionStorage={setItem(){throw new Error('storage disabled')}};
+ vm.runInNewContext(`(function(){${script}\n})();`,sandbox);
+ assert(inserted && inserted.href==='/p/frame/','History boot still anchors resources when storage is blocked');
+ console.log('PASS: History 路由启动、导航、级联标识及标签页恢复');
 }
 async function runNested() {
   // Chained gateway: this page is served by an INNER gateway that knows it is

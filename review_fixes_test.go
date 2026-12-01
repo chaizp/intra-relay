@@ -222,3 +222,62 @@ func TestHistoryRouteChoosesExplicitApp(t *testing.T) {
 	request("/shared?__gw_route=%2Fp%2Funknown", "", true, 404, "")
 	request("/shared", "", true, 404, "")
 }
+
+func TestHistoryAddressBarRecovery(t *testing.T) {
+	g, _ := newTestGateway(t, "history-recovery-key")
+	if err := g.db.put(Application{ID: "site", Target: "http://127.0.0.1:1", HistoryMode: true}); err != nil {
+		t.Fatal(err)
+	}
+	login := httptest.NewRecorder()
+	g.auth.login(login, httptest.NewRequest(http.MethodPost, "/api/login", nil))
+	for _, tc := range []struct {
+		name, method, path, site, mode, dest, referer, mount string
+		handler                                              http.HandlerFunc
+		auth, recover                                        bool
+		status                                               int
+	}{
+		{"地址栏", "GET", "/admin?q=a%20b", "none", "navigate", "document", "", "", g.route, true, true, 404},
+		{"无会话", "GET", "/admin", "none", "navigate", "document", "", "", g.route, false, false, 404},
+		{"普通请求", "GET", "/admin", "", "", "", "", "", g.route, true, false, 404},
+		{"iframe", "GET", "/admin", "none", "navigate", "iframe", "", "", g.route, true, false, 404},
+		{"外站链接", "GET", "/admin", "cross-site", "navigate", "document", "", "", g.route, true, false, 404},
+		{"POST", "POST", "/admin", "none", "navigate", "document", "", "", g.route, true, false, 404},
+		{"管理首页", "GET", "/", "none", "navigate", "document", "", "", g.route, true, false, 200},
+		{"独立管理端", "GET", "/admin", "none", "navigate", "document", "", "", g.adminOnly, true, false, 404},
+		{"独立代理端的业务路径", "GET", "/api/apps", "none", "navigate", "document", "", "", g.proxyOnly, true, true, 404},
+		{"级联内层", "GET", "/admin", "none", "navigate", "document", "", "/p/outer", g.proxyOnly, true, false, 404},
+		{"现有标识", "GET", "/admin?__gw_route=%2Fp%2Fsite", "none", "navigate", "document", "", "", g.route, true, false, 307},
+		{"无效标识", "GET", "/admin?__gw_route=bad", "none", "navigate", "document", "", "", g.route, true, false, 404},
+		{"Referer", "GET", "/admin", "none", "navigate", "document", "http://gateway/list?__gw_route=%2Fp%2Fsite", "", g.route, true, false, 307},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, "http://gateway"+tc.path, nil)
+			r.Header.Set("Sec-Fetch-Site", tc.site)
+			r.Header.Set("Sec-Fetch-Mode", tc.mode)
+			r.Header.Set("Sec-Fetch-Dest", tc.dest)
+			r.Header.Set("Referer", tc.referer)
+			r.Header.Set(mountHeader, tc.mount)
+			if tc.auth {
+				for _, c := range login.Result().Cookies() {
+					if c.Name == "__gw_hint" {
+						r.AddCookie(c)
+					}
+				}
+			}
+			w := httptest.NewRecorder()
+			tc.handler(w, r)
+			body := w.Body.String()
+			if w.Code != tc.status || strings.Contains(body, "sessionStorage.getItem('__gw_route')") != tc.recover {
+				t.Fatalf("status/recovery = %d/%t; want %d/%t", w.Code, strings.Contains(body, "sessionStorage.getItem('__gw_route')"), tc.status, tc.recover)
+			}
+			if tc.recover {
+				nonce, _, _ := strings.Cut(strings.TrimPrefix(w.Header().Get("Content-Security-Policy"), "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'nonce-"), "'")
+				if nonce == "" || !strings.Contains(body, `<script nonce="`+nonce+`">`) ||
+					w.Header().Get("Content-Type") != "text/html; charset=utf-8" || w.Header().Get("Cache-Control") != "no-store" ||
+					w.Header().Get("Location") != "" || w.Header().Get("Set-Cookie") != "" {
+					t.Fatal("恢复页必须不可缓存，只执行预期脚本，不设置 Cookie 或直接重定向")
+				}
+			}
+		})
+	}
+}

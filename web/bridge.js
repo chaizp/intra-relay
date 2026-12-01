@@ -14,6 +14,10 @@ try {
   if (C.hist && C.base === C.root) {
     const normalized = navURL(location.href);
     if (normalized !== location.href && normalized !== location.pathname + location.search + location.hash) history.replaceState(history.state, '', normalized);
+    try {
+      const route = new URL(normalized, location.href).searchParams.get('__gw_route');
+      if (window.top === window && route === C.root.slice(0, -1)) sessionStorage.setItem('__gw_route', route);
+    } catch (_) { /* 存储不可用不影响页面启动 */ }
     if (!document.querySelector('base')) {
       const b = document.createElement('base');
       b.href = C.root;

@@ -328,11 +328,17 @@ func splitHistoryQuery(raw string) (route, query string, present bool) {
 	return route, strings.Join(rest, "&"), true
 }
 
-// 根路径的应用归属来自当前 URL 或可识别的 Referer，不能由其他标签页决定。
+// 根路径只按当前 URL 或可识别的 Referer 转发；直接导航可先从当前标签页补回标识。
 func (g *Gateway) rescue(w http.ResponseWriter, r *http.Request, route, query string) {
 	explicit := route != ""
 	if !explicit && r.URL.Path != "/" {
 		route, explicit = rescueReferrerRoute(r)
+	}
+	if route == "" && r.Method == http.MethodGet && r.Referer() == "" && mountPrefix(r) == "" &&
+		r.Header.Get("Sec-Fetch-Site") == "none" && r.Header.Get("Sec-Fetch-Mode") == "navigate" &&
+		r.Header.Get("Sec-Fetch-Dest") == "document" && g.auth.authorized(r) {
+		historyRecoveryPage(w)
+		return
 	}
 	if route == "" || !g.auth.authorized(r) {
 		http.NotFound(w, r)
@@ -364,6 +370,27 @@ func (g *Gateway) rescue(w http.ResponseWriter, r *http.Request, route, query st
 	r.URL.RawPath = ""
 	r.URL.RawQuery = query
 	g.proxyRoute(w, r)
+}
+
+func historyRecoveryPage(w http.ResponseWriter) {
+	nonce := generateToken()
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'nonce-"+nonce+"'")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = io.WriteString(w, `<!doctype html><meta charset="utf-8"><title>404</title>404 page not found
+<script nonce="`+nonce+`">
+try {
+  const route = sessionStorage.getItem('`+historyRouteKey+`');
+  if (route) {
+    const url = new URL(location.href);
+    url.search = (url.search ? url.search + '&' : '?') + '`+historyRouteKey+`=' + encodeURIComponent(route);
+    location.replace(url.href);
+  }
+} catch (_) {}
+</script>`)
 }
 
 func rescueReferrerRoute(r *http.Request) (route string, explicit bool) {
