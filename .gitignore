@@ -1,0 +1,46 @@
+# 构建目录与本机产物
+/build/
+/dist/
+/intra-relay
+/intra-relay.exe
+/intra-relay-linux-*
+/intra-relay-darwin-*
+/intra-relay-windows-*
+/gateway
+/gateway.exe
+/gateway-linux-*
+/gateway-darwin-*
+/gateway-windows-*
+/smart-http-gateway
+/smart-http-gateway.exe
+/*.test
+/*.test.exe
+/coverage.out
+
+# 本地调试记录与编辑器配置
+/.ego/
+/.claude/settings.local.json
+/cookie*.jar
+/cookie*.txt
+/*.log
+/*.pid
+
+# 运行配置与证书
+.env
+.env.*
+!.env.example
+/gateway-data*.json
+/gw-*-data.json
+!/gateway-data.example.json
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# 工具缓存与系统文件
+__pycache__/
+*.py[cod]
+node_modules/
+.DS_Store
+Thumbs.db

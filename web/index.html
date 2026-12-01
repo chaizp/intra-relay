@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IntraRelay · 内网访问网关</title>
+  <link rel="stylesheet" href="/web/style.css">
+  <script src="/web/app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand"><span class="brand-logo">⇄</span><span>IntraRelay<small>内网访问网关</small></span></div>
+      <div class="top-actions"><span class="top-tag">单端口 · 多站点 · 自动识别</span><button id="logout" class="secondary small" hidden>退出登录</button></div>
+    </header>
+
+    <section id="login" class="login-card">
+      <div class="badge">🔒 仅限授权人员</div>
+      <h1>统一访问内部网站</h1>
+      <p>输入管理员密钥即可开始。之后只需输入内部网站地址，网关会尽量自动处理页面、独立 API 和实时连接。</p>
+      <form id="login-form">
+        <label for="token">管理员密钥</label>
+        <input type="password" id="token" autocomplete="off" placeholder="输入服务启动时显示的密钥" required>
+        <p id="login-error" class="error" role="alert"></p>
+        <button type="submit" class="primary wide">进入网关 <span>→</span></button>
+      </form>
+      <p class="hint">登录后 1 小时内有效，期间有操作会自动续期；只要不关闭标签页，刷新页面无需重新输入。建议在可信网络或 HTTPS 下使用。</p>
+    </section>
+
+    <main id="dashboard" class="dashboard" hidden>
+      <section class="headline">
+        <div><span class="eyebrow">DASHBOARD</span><h1>你的内部应用，一站访问</h1><p>创建一个地址入口后，浏览器就无需直接连接目标服务器的其他端口。</p></div>
+        <button id="show-create" class="primary">＋ 新建代理</button>
+      </section>
+      <div class="stats"><div class="stat"><b id="app-count">0</b><span>已创建代理</span></div><div class="stat"><b>1</b><span>外部入口端口</span></div><div class="stat"><b id="log-count">0</b><span>最近诊断记录</span></div></div>
+      <div class="columns">
+        <section class="panel app-panel">
+          <div class="panel-head"><h2>代理应用</h2><span class="muted">选择应用以管理</span></div>
+          <div id="apps-list" class="app-list"><p class="empty">尚未创建应用。</p></div>
+        </section>
+        <section class="panel detail-panel">
+          <div id="empty-details" class="empty big">选择一个代理应用，查看映射规则与访问状态。</div>
+          <div id="details" hidden>
+            <div class="detail-top"><div><h2 id="selected-name"></h2><p id="selected-target" class="url"></p></div><button id="open-selected" class="primary small">打开网站 ↗</button></div>
+            <div class="app-id-row">
+              <label for="selected-id">应用 ID</label>
+              <input id="selected-id" type="text" readonly spellcheck="false">
+              <button id="copy-app-id" type="button" class="secondary small">复制 ID</button>
+            </div>
+            <div class="tabs"><button data-tab="maps" class="tab active">访问失败？添加规则</button><button data-tab="logs" class="tab">访问诊断</button><button data-tab="settings" class="tab">设置</button></div>
+            <div id="tab-maps" class="tabpage">
+              <div class="info-box">大部分网站无需设置。如果页面打开但某些接口失败，请按 F12 → Network 找到失败的 IP 或网址，然后在下方添加一条规则，刷新网站重试。</div>
+              <h3>手动添加地址</h3>
+              <form id="map-form">
+                <label for="map-kind">问题属于</label>
+                <select id="map-kind"><option value="origin">某个 IP / 域名和端口无法访问</option><option value="path">某个固定路径（例如 /api）需要另一台服务器处理</option></select>
+                <label for="map-from" id="map-from-label">浏览器 Network 里看到的原始来源地址</label>
+                <input id="map-from" required placeholder="例如 http://192.168.1.20:9000" spellcheck="false">
+                <label for="map-to">要让网关实际访问的内部服务器地址</label>
+                <input id="map-to" required placeholder="例如 http://192.168.1.20:9000" spellcheck="false">
+                <label class="check" id="map-force-wrap"><input id="map-force" type="checkbox"><span>高级修复：自动拦截仍无效时，尝试直接替换打包 JS 中写死的网址（可能影响部分网站）</span></label>
+                <p id="map-help" class="hint">通常两项填写相同的 IP 和端口即可；网关会代替浏览器访问这个地址。</p>
+                <button type="submit" class="primary">保存规则</button>
+              </form>
+              <h3 class="space">已添加的规则 <span id="map-count" class="count">0</span></h3>
+              <div id="map-list" class="map-list"></div>
+            </div>
+            <div id="tab-logs" class="tabpage" hidden>
+              <div class="diagnostic-top"><p class="muted">此处仅显示网关或自动适配脚本观察到的请求。完整错误仍可在浏览器 F12 → Network 中查看。</p><button id="refresh-logs" class="secondary small">刷新记录</button></div>
+              <div id="event-list" class="event-list"></div>
+            </div>
+            <div id="tab-settings" class="tabpage" hidden>
+              <form id="settings-form">
+                <label for="app-name-edit">应用名称</label><input id="app-name-edit" required maxlength="90">
+                <label for="app-target-edit">网站地址（实际访问的内部服务器）<span class="tip" tabindex="0" data-tip="作用：更换这个代理背后实际访问的内部网站。网关入口 /p/…/ 保持不变，已添加的转发规则也继续有效。&#10;遇到问题时：保存后重新打开网站；页面若仍显示旧内容，按 Ctrl+F5 强制刷新。">?</span></label><input id="app-target-edit" required type="url" placeholder="http://192.168.1.10:3000" spellcheck="false">
+                <label class="check"><input id="auto-edit" type="checkbox"><span>自动识别内部 API / WebSocket 地址并尝试代理</span><span class="tip" tabindex="0" data-tip="作用：自动发现页面调用的其它内网服务（数据接口、实时推送等），把它们一并改走网关访问。&#10;建议：保持开启。&#10;遇到问题时：页面能打开但数据一直加载不出、登录后没反应 → 确认这里已勾选；再打开「访问诊断」查看失败的地址，按提示在「规则」里手动添加。">?</span></label>
+                <label class="check"><input id="compat-edit" type="checkbox"><span>兼容模式：允许注入适配脚本并修复根路径静态资源地址（会移除原站 CSP 等部分安全头）</span><span class="tip" tabindex="0" data-tip="作用：向页面注入一段适配脚本，自动修复图片、脚本、接口等地址，让网站在网关下正常显示。会移除原站部分安全限制，仅用于可信的内网网站。&#10;建议：内部网站默认开启。&#10;遇到问题时：页面白屏、样式错乱、图片或 JS 文件提示 404 → 勾选本项后强制刷新（Ctrl+F5）。">?</span></label>
+                <label class="check"><input id="hist-edit" type="checkbox"><span>History 路由模式：应用使用 history 路由（地址无 #），在网关根路径下运行并保留刷新能力</span><span class="tip" tabindex="0" data-tip="判断方法：看网址里有没有 # 号。不带 # 的网站（切换菜单时地址形如 /repository/all）需要勾选；带 # 的（如 /#/login）不要勾选。&#10;作用：让这类网站在网关下正常打开、登录和切换页面。&#10;遇到问题时：页面显示 No match…、白屏，或登录后跳到错误页面 → 勾选本项后重新进入网站。">?</span></label>
+                <label class="check"><input id="tls-edit" type="checkbox"><span>跳过该应用的 HTTPS 目标证书验证（仅限可信测试环境）</span><span class="tip" tabindex="0" data-tip="作用：目标网站使用 HTTPS 但证书无效或自签名时，网关默认会拒绝连接；勾选后跳过证书检查。&#10;建议：默认关闭，仅限可信的内网测试环境。&#10;遇到问题时：页面提示证书 / SSL / 安全连接错误 → 勾选本项。">?</span></label>
+                <label class="check"><input id="cascade-edit" type="checkbox"><span>目标是可信的下级网关，允许转发级联认证密钥</span><span class="tip" tabindex="0" data-tip="仅当网站地址直接指向可信的下级网关时开启。开启后，访问其 /p/ 路径的请求可向该网关传递下级密钥；路径映射、来源映射和自动发现不会获得密钥。&#10;管理员密钥权限较高，建议使用 HTTPS 并验证证书。修改网站地址后本设置会自动关闭，需重新确认。">?</span></label>
+                <div class="button-row"><button type="submit" class="primary">保存设置</button><button type="button" id="delete-app" class="danger">删除代理</button></div>
+              </form>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+    <div id="create-modal" class="modal" hidden>
+      <div class="modal-backdrop" id="close-backdrop"></div>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="create-title">
+        <div class="modal-head"><h2 id="create-title">新建代理应用</h2><button type="button" id="close-create" class="icon-button">✕</button></div>
+        <p class="muted">只需填写原网站的地址，其他保持默认即可。</p>
+        <form id="create-form">
+          <label for="new-name">应用名称</label><input id="new-name" placeholder="例如：测试管理平台" maxlength="90">
+          <label for="new-target">内部网站地址（必填）</label><input id="new-target" required type="url" placeholder="http://192.168.1.10:3000" spellcheck="false">
+          <label class="check"><input id="new-auto" type="checkbox" checked><span>自动识别页面调用的内部 API 地址</span><span class="tip" tabindex="0" data-tip="作用：自动发现页面调用的其它内网服务（数据接口、实时推送等），把它们一并改走网关访问。&#10;建议：保持开启。&#10;遇到问题时：页面能打开但数据一直加载不出 → 确认这里已勾选；再打开「访问诊断」查看失败的地址。">?</span></label>
+          <label class="check"><input id="new-compat" type="checkbox" checked><span>启用网站兼容模式（推荐用于可信的内部应用）</span><span class="tip" tabindex="0" data-tip="作用：向页面注入一段适配脚本，自动修复图片、脚本、接口等地址，让网站在网关下正常显示。会移除原站部分安全限制，仅用于可信的内网网站。&#10;建议：内部网站默认开启。&#10;遇到问题时：页面白屏、样式错乱、图片或 JS 文件提示 404 → 勾选本项后强制刷新（Ctrl+F5）。">?</span></label>
+          <label class="check"><input id="new-hist" type="checkbox"><span>History 路由模式（应用地址不带 # 号时勾选）</span><span class="tip" tabindex="0" data-tip="判断方法：看原网站网址里有没有 # 号。不带 # 的网站（切换页面时地址形如 /repository/all）需要勾选；带 # 的（如 /#/login）不要勾选。&#10;作用：让这类网站在网关下正常打开、登录和切换页面。&#10;遇到问题时：页面显示 No match…、白屏，或登录后跳到错误页面 → 勾选本项后重新进入网站。">?</span></label>
+          <label class="check"><input id="new-tls" type="checkbox"><span>目标使用自签名 HTTPS 证书，允许跳过证书验证</span><span class="tip" tabindex="0" data-tip="作用：目标网站使用 HTTPS 但证书无效或自签名时，网关默认会拒绝连接；勾选后跳过证书检查。&#10;建议：默认关闭，仅限可信的内网测试环境。&#10;遇到问题时：页面提示证书 / SSL / 安全连接错误 → 勾选本项。">?</span></label>
+          <label class="check"><input id="new-cascade" type="checkbox"><span>目标是可信的下级网关，允许转发级联认证密钥</span><span class="tip" tabindex="0" data-tip="仅当网站地址直接指向可信的下级网关时开启。网关会向该目标传递下一层的管理员密钥，请确认目标可信并优先使用 HTTPS。">?</span></label>
+          <button type="submit" class="primary wide">创建并打开网站 ↗</button>
+        </form>
+      </div>
+    </div>
+    <div id="toast" class="toast" role="status" hidden></div>
+    <footer>仅代理已获授权的内部服务 · 复杂网页可能需要手动映射 · 建议使用 HTTPS 入口</footer>
+  </div>
+</body>
+</html>
