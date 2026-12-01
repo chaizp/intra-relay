@@ -341,9 +341,7 @@ func (g *Gateway) rescue(w http.ResponseWriter, r *http.Request, route, query st
 	if !explicit && r.URL.Path != "/" {
 		route, explicit = rescueReferrerRoute(r)
 	}
-	if route == "" && r.Method == http.MethodGet && r.Referer() == "" && mountPrefix(r) == "" &&
-		r.Header.Get("Sec-Fetch-Site") == "none" && r.Header.Get("Sec-Fetch-Mode") == "navigate" &&
-		r.Header.Get("Sec-Fetch-Dest") == "document" && g.auth.authorized(r) {
+	if route == "" && addressBarNavigation(r) && g.auth.authorized(r) {
 		historyRecoveryPage(w)
 		return
 	}
@@ -377,6 +375,19 @@ func (g *Gateway) rescue(w http.ResponseWriter, r *http.Request, route, query st
 	r.URL.RawPath = ""
 	r.URL.RawQuery = query
 	g.proxyRoute(w, r)
+}
+
+// addressBarNavigation 判断请求是否像地址栏里直接输入的页面导航。明文 HTTP
+// 不属于安全上下文，浏览器不发送 Fetch Metadata，只能退回 Accept 判断。
+func addressBarNavigation(r *http.Request) bool {
+	if r.Method != http.MethodGet || r.Referer() != "" || mountPrefix(r) != "" {
+		return false
+	}
+	site, mode, dest := r.Header.Get("Sec-Fetch-Site"), r.Header.Get("Sec-Fetch-Mode"), r.Header.Get("Sec-Fetch-Dest")
+	if site != "" || mode != "" || dest != "" {
+		return site == "none" && mode == "navigate" && dest == "document"
+	}
+	return strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
 func historyRecoveryPage(w http.ResponseWriter) {

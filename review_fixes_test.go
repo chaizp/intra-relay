@@ -231,30 +231,34 @@ func TestHistoryAddressBarRecovery(t *testing.T) {
 	login := httptest.NewRecorder()
 	g.auth.login(login, httptest.NewRequest(http.MethodPost, "/api/login", nil))
 	for _, tc := range []struct {
-		name, method, path, site, mode, dest, referer, mount string
-		handler                                              http.HandlerFunc
-		auth, recover                                        bool
-		status                                               int
+		name, method, path, site, mode, dest, accept, referer, mount string
+		handler                                                      http.HandlerFunc
+		auth, recover                                                bool
+		status                                                       int
 	}{
-		{"地址栏", "GET", "/admin?q=a%20b", "none", "navigate", "document", "", "", g.route, true, true, 404},
-		{"无会话", "GET", "/admin", "none", "navigate", "document", "", "", g.route, false, false, 404},
-		{"普通请求", "GET", "/admin", "", "", "", "", "", g.route, true, false, 404},
-		{"iframe", "GET", "/admin", "none", "navigate", "iframe", "", "", g.route, true, false, 404},
-		{"外站链接", "GET", "/admin", "cross-site", "navigate", "document", "", "", g.route, true, false, 404},
-		{"POST", "POST", "/admin", "none", "navigate", "document", "", "", g.route, true, false, 404},
-		{"管理首页", "GET", "/", "none", "navigate", "document", "", "", g.route, true, false, 200},
-		{"独立管理端", "GET", "/admin", "none", "navigate", "document", "", "", g.adminOnly, true, false, 404},
-		{"独立代理端的业务路径", "GET", "/api/apps", "none", "navigate", "document", "", "", g.proxyOnly, true, true, 404},
-		{"级联内层", "GET", "/admin", "none", "navigate", "document", "", "/p/outer", g.proxyOnly, true, false, 404},
-		{"现有标识", "GET", "/admin?__gw_route=%2Fp%2Fsite", "none", "navigate", "document", "", "", g.route, true, false, 307},
-		{"无效标识", "GET", "/admin?__gw_route=bad", "none", "navigate", "document", "", "", g.route, true, false, 404},
-		{"Referer", "GET", "/admin", "none", "navigate", "document", "http://gateway/list?__gw_route=%2Fp%2Fsite", "", g.route, true, false, 307},
+		{"地址栏", "GET", "/admin?q=a%20b", "none", "navigate", "document", "", "", "", g.route, true, true, 404},
+		{"明文 HTTP 地址栏", "GET", "/admin?q=a%20b", "", "", "", "text/html,application/xhtml+xml,*/*;q=0.8", "", "", g.route, true, true, 404},
+		{"无会话", "GET", "/admin", "none", "navigate", "document", "", "", "", g.route, false, false, 404},
+		{"无会话的明文地址栏", "GET", "/admin", "", "", "", "text/html", "", "", g.route, false, false, 404},
+		{"普通请求", "GET", "/admin", "", "", "", "", "", "", g.route, true, false, 404},
+		{"非文档 Accept", "GET", "/admin", "", "", "", "*/*", "", "", g.route, true, false, 404},
+		{"iframe", "GET", "/admin", "none", "navigate", "iframe", "", "", "", g.route, true, false, 404},
+		{"外站链接", "GET", "/admin", "cross-site", "navigate", "document", "", "", "", g.route, true, false, 404},
+		{"POST", "POST", "/admin", "none", "navigate", "document", "", "", "", g.route, true, false, 404},
+		{"管理首页", "GET", "/", "none", "navigate", "document", "", "", "", g.route, true, false, 200},
+		{"独立管理端", "GET", "/admin", "none", "navigate", "document", "", "", "", g.adminOnly, true, false, 404},
+		{"独立代理端的业务路径", "GET", "/api/apps", "none", "navigate", "document", "", "", "", g.proxyOnly, true, true, 404},
+		{"级联内层", "GET", "/admin", "none", "navigate", "document", "", "", "/p/outer", g.proxyOnly, true, false, 404},
+		{"现有标识", "GET", "/admin?__gw_route=%2Fp%2Fsite", "none", "navigate", "document", "", "", "", g.route, true, false, 307},
+		{"无效标识", "GET", "/admin?__gw_route=bad", "none", "navigate", "document", "", "", "", g.route, true, false, 404},
+		{"Referer", "GET", "/admin", "none", "navigate", "document", "", "http://gateway/list?__gw_route=%2Fp%2Fsite", "", g.route, true, false, 307},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(tc.method, "http://gateway"+tc.path, nil)
 			r.Header.Set("Sec-Fetch-Site", tc.site)
 			r.Header.Set("Sec-Fetch-Mode", tc.mode)
 			r.Header.Set("Sec-Fetch-Dest", tc.dest)
+			r.Header.Set("Accept", tc.accept)
 			r.Header.Set("Referer", tc.referer)
 			r.Header.Set(mountHeader, tc.mount)
 			if tc.auth {

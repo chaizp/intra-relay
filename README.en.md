@@ -179,7 +179,7 @@ sequenceDiagram
 ```
 
 - History mode keeps the path the app needs and adds `__gw_route` to the query string to identify the app. A refresh first jumps to the matching `/p/{id}/…` proxy path so the browser sends that path's business cookies, and a script then restores the app URL. The upstream never receives the reserved parameter, but app code reading `location.search` can see it.
-- After opening a History-mode app, you can type `/admin` in place of `/list` in the same tab without copying `__gw_route`. This requires a valid session and browser support for navigation headers and tab session storage. The gateway prefers the URL marker or a `Referer` that clearly identifies the app; it never guesses from another tab. In a fresh tab with no app context and no URL marker, start at `/p/{id}/`.
+- After opening a History-mode app, you can type `/admin` in place of `/list` in the same tab without copying `__gw_route`. This requires a valid session and tab session storage; if storage is disabled, keep the existing `__gw_route`. The gateway prefers the URL marker or a `Referer` that clearly identifies the app; it never guesses from another tab. In a fresh tab with no app context and no URL marker, start at `/p/{id}/`.
 - With a combined listener, ordinary `/` plus the admin API and admin asset paths belong to the console. If business history paths collide with console paths, use a separate proxy port.
 
 ## Calling the API directly
