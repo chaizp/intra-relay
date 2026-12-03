@@ -1,15 +1,22 @@
 # IntraRelay
 
-**Open one port and still reach many internal sites and their APIs.**
-
-For example, the company admin site listens on `3000` and its API on `9000`, but visitors may only reach `8080`. Run this program on a server that can reach both, and enter the site address in the admin console. Visitors only use `8080`; the gateway forwards page and API requests to the right service. You do not expose `3000` and `9000` to visitors.
-
-> [!IMPORTANT]
-> The server running this program must be able to reach the targets. It does not bypass a firewall. Use it only for internal services you are authorized to reach, and check a real business page before relying on it.
+**Give your team one approved temporary gateway port for testing and troubleshooting internal websites, admin pages, and APIs, without requesting a separate port for every service.**
 
 **English** · [简体中文](README.md)
 
-**Navigation:** [Quick start](#quick-start) · [Deployment and configuration](#deployment-and-configuration) · [Browser access and troubleshooting](#browser-access-and-troubleshooting) · [Calling the API directly](#calling-the-api-directly) · [Chained gateways](#chained-gateways) · [Data file](#data-file) · [Security and compatibility limits](#security-and-compatibility-limits) · [Build and test](#build-and-test)
+**Navigation:** [When to use it](#when-to-use-it) · [Quick start](#quick-start) · [Deployment and configuration](#deployment-and-configuration) · [Browser access and troubleshooting](#browser-access-and-troubleshooting) · [Calling the API directly](#calling-the-api-directly) · [Chained gateways](#chained-gateways) · [Data file](#data-file) · [Security and compatibility limits](#security-and-compatibility-limits) · [Build and test](#build-and-test)
+
+## When to use it
+
+Your servers are on a private network. During setup, new services come online one at a time, and each service the team needs to reach can mean another port approval request. Some admin pages are needed only for installation, configuration, or troubleshooting, but the team still needs access before launch.
+
+1. **During setup and testing:** Run IntraRelay on an internal server that can reach the target services. Get one temporary gateway port approved and restrict access to authorized testing and operations staff. Add new sites as proxy targets without opening each backend port for temporary access.
+2. **After testing:** Close the temporary gateway entry point. Submit a single request for the ports needed in production and keep setup-only admin ports on the private network.
+
+For example, an internal site listens on `3000` and its API on `9000`. Testers use only the approved gateway port, `8080`. IntraRelay forwards page and API requests to the corresponding service, without giving testers direct access to `3000` or `9000`.
+
+> [!IMPORTANT]
+> The gateway server must already be able to reach the targets. Get approval for both the temporary gateway and the services it will expose under your organization's network security policy. IntraRelay does not open firewall ports or replace access approvals. Test with a real application before relying on it.
 
 ## Quick start
 
